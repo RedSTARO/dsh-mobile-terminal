@@ -1,0 +1,4 @@
+- insert:
+    - id: mobile-terminal
+      name: '@local/dsh-mobile-terminal'
+      config: {}
