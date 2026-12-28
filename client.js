@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
     const namespace = 'mobileAdaptation';
-    const selector = '[data-sidebar-terminal] .xterm textarea.xterm-helper-textarea';
+    const touchQuery = '(any-pointer: coarse)';
     const keys = [
       ['ArrowLeft', 37, '←'], ['ArrowUp', 38, '↑'], ['ArrowDown', 40, '↓'], ['ArrowRight', 39, '→'],
       ['Tab', 9], ['Escape', 27, 'Esc'], ['Home', 36], ['End', 35], ['PageUp', 33, 'PgUp'],
@@ -79,6 +79,55 @@ window.__ModuleLoader__.load({
       return fullscreen ? 'native' : 'expand';
     }
 
+    // DSH's closed drawer stays mounted but inert. Borrow it only while pinned,
+    // and don't re-hide it if the host opens the drawer or changes layouts.
+    function dockSidebar(frame) {
+      const column = frame.querySelector(':scope > [data-sidebar-mask] + div');
+      const nav = column?.querySelector('[data-shortcut-modal=sidebar]');
+      if (!nav || frame.hasAttribute('data-dma-pinned')) return;
+      const role = nav.getAttribute('role');
+      const inert = column.getAttribute('inert');
+      frame.setAttribute('data-dma-pinned', '');
+      column.removeAttribute('inert');
+      nav.setAttribute('role', 'navigation');
+      return () => {
+        if (frame.getAttribute('data-dma-pinned') === '') frame.removeAttribute('data-dma-pinned');
+        if (!frame.hasAttribute('data-sidebar-drawer') || !nav.hasAttribute('data-shortcut-modal')) return;
+        if (nav.getAttribute('role') === 'navigation') {
+          if (role === null) nav.removeAttribute('role');
+          else nav.setAttribute('role', role);
+        }
+        if (inert !== null && frame.hasAttribute('data-sidebar-collapsed') && !column.hasAttribute('inert')) {
+          column.setAttribute('inert', inert);
+        }
+      };
+    }
+
+    function watchSidebar(anchor, toggle) {
+      const frame = anchor?.closest('[data-sidebar-drawer], :has(> [data-shell-bottom])');
+      if (!frame) return;
+      let restore;
+      function sync() {
+        const mode = sidebarMode(frame.hasAttribute('data-sidebar-drawer'),
+          frame.hasAttribute('data-sidebar-collapsed'), frame.hasAttribute('data-rightbar-fullscreen'));
+        if (mode === 'dock') {
+          restore ??= dockSidebar(frame);
+          return;
+        }
+        restore?.();
+        restore = undefined;
+        if (mode === 'expand') toggle();
+      }
+      // DSH measures its actual drawer breakpoint after rotation.
+      const observer = new MutationObserver(sync);
+      observer.observe(frame, { attributeFilter:['data-sidebar-collapsed', 'data-sidebar-drawer', 'data-rightbar-fullscreen'] });
+      sync();
+      return () => {
+        observer.disconnect();
+        restore?.();
+      };
+    }
+
     function Pin({ t, wide, useMediaQuery, toggle }) {
       const portrait = useMediaQuery('(orientation: portrait) and (max-width: 1023px)');
       const anchor = React.useRef(null);
@@ -91,42 +140,7 @@ window.__ModuleLoader__.load({
       }
       React.useLayoutEffect(() => {
         if (!portrait || !pinned) return;
-        const frame = anchor.current?.closest('[data-sidebar-drawer], :has(> [data-shell-bottom])');
-        if (!frame) return;
-        // Observe the actual frame: DSH measures its drawer breakpoint after rotation.
-        // Leave the modal closed so navigation can't dismiss the dock or trap focus.
-        let restore;
-        function sync() {
-          const closed = frame.hasAttribute('data-sidebar-collapsed');
-          const drawer = frame.hasAttribute('data-sidebar-drawer');
-          const mode = sidebarMode(drawer, closed, frame.hasAttribute('data-rightbar-fullscreen'));
-          if (mode !== 'dock') {
-            restore?.();
-            restore = undefined;
-            if (mode === 'expand') toggle();
-            return;
-          }
-          if (restore) return;
-          const column = frame.querySelector(':scope > [data-sidebar-mask] + div');
-          const nav = column?.querySelector('[data-shortcut-modal=sidebar]');
-          if (!nav) return;
-          frame.setAttribute('data-dma-pinned', '');
-          column.removeAttribute('inert');
-          nav.setAttribute('role', 'navigation');
-          restore = () => {
-            frame.removeAttribute('data-dma-pinned');
-            if (!nav.hasAttribute('data-shortcut-modal')) return;
-            nav.setAttribute('role', 'dialog');
-            if (frame.hasAttribute('data-sidebar-collapsed')) column.setAttribute('inert', 'inert');
-          };
-        }
-        const observer = new MutationObserver(sync);
-        observer.observe(frame, { attributeFilter:['data-sidebar-collapsed', 'data-sidebar-drawer', 'data-rightbar-fullscreen'] });
-        sync();
-        return () => {
-          observer.disconnect();
-          restore?.();
-        };
+        return watchSidebar(anchor.current, toggle);
       }, [portrait, pinned, toggle]);
       if (!portrait) return h('style', null, sidebarCss);
       function press() {
@@ -144,9 +158,41 @@ window.__ModuleLoader__.load({
             h('path', { d:'M6 3h12M8 3v7l-3 4v1h14v-1l-3-4V3M12 15v6' })), wide && label));
     }
 
-    // Let xterm translate keys according to its current cursor mode and enforce disableStdin.
-    function send(input, [key, keyCode], ctrlKey) {
-      if (document.activeElement !== input || !input.matches(selector) || !input.getClientRects().length) return false;
+    // The Client exposes no key-input service. Keep the sidebar xterm contract
+    // here; never search for a substitute terminal when a tab loses focus.
+    const terminalRoot = '[data-sidebar-terminal]';
+    const inputSelector = `${terminalRoot} .xterm textarea[data-terminal-input]`;
+    const legacyInputSelector = `${terminalRoot} .xterm textarea.xterm-helper-textarea`;
+    function isTerminalInput(input) {
+      return input?.isConnected && (input.matches(inputSelector) || input.matches(legacyInputSelector))
+        && input.getClientRects().length > 0;
+    }
+
+    function watchTerminalFocus(bar, onChange) {
+      let disposed = false;
+      function sync() {
+        if (disposed) return;
+        const active = document.activeElement;
+        if (!bar.current?.contains(active)) onChange(isTerminalInput(active) ? active : null);
+      }
+      // Wait for focus to finish moving, but never notify an unmounted bar.
+      const onBlur = () => queueMicrotask(sync);
+      document.addEventListener('focusin', sync);
+      document.addEventListener('focusout', onBlur);
+      sync();
+      return () => {
+        disposed = true;
+        document.removeEventListener('focusin', sync);
+        document.removeEventListener('focusout', onBlur);
+      };
+    }
+
+    function activateShortcut(input, bar, item, ctrlKey) {
+      if (bar?.contains(document.activeElement) && isTerminalInput(input)) input.focus({ preventScroll: true });
+      if (document.activeElement !== input || !isTerminalInput(input)) return false;
+      if (!item) return true; // Arm or cancel Ctrl without sending a key.
+      // xterm translates keys for its current cursor mode and enforces disableStdin.
+      const [key, keyCode] = item;
       const init = { key, keyCode, which: keyCode, code: ctrlKey ? `Key${key.toUpperCase()}` : key,
         ctrlKey, bubbles: true, cancelable: true };
       input.dispatchEvent(new KeyboardEvent('keydown', init));
@@ -154,7 +200,30 @@ window.__ModuleLoader__.load({
       return true;
     }
 
-    function Bar({ t }) {
+    function watchViewport(input, node, onHidden) {
+      const viewport = window.visualViewport;
+      // Only reserve keyboard space that the host layout has not already removed.
+      function fit() {
+        if (!isTerminalInput(input)) { onHidden(); return; }
+        if (!viewport || viewport.scale !== 1) { node.style.marginBottom = ''; return; }
+        const bottom = node.getBoundingClientRect().bottom + (parseFloat(node.style.marginBottom) || 0);
+        const inset = Math.max(0, Math.round(bottom - viewport.offsetTop - viewport.height));
+        node.style.marginBottom = `${inset}px`;
+      }
+      const observer = new ResizeObserver(fit);
+      observer.observe(input.closest(terminalRoot) ?? input);
+      viewport?.addEventListener('resize', fit);
+      viewport?.addEventListener('scroll', fit);
+      fit();
+      return () => {
+        observer.disconnect();
+        viewport?.removeEventListener('resize', fit);
+        viewport?.removeEventListener('scroll', fit);
+      };
+    }
+
+    function Bar({ t, useMediaQuery }) {
+      const touch = useMediaQuery(touchQuery);
       const [input, setInput] = React.useState(null);
       const [ctrl, setCtrl] = React.useState(false);
       const bar = React.useRef(null);
@@ -173,55 +242,24 @@ window.__ModuleLoader__.load({
         };
       }, [input, ctrl]);
       React.useEffect(() => {
-        const touch = matchMedia('(any-pointer: coarse)');
-        function sync() {
-          const active = document.activeElement;
-          if (bar.current?.contains(active)) return;
-          setInput(touch.matches && active?.matches(selector) ? active : null);
+        function select(next) {
+          setInput(next);
           setCtrl(false);
         }
-        const onBlur = () => queueMicrotask(sync);
-        document.addEventListener('focusin', sync);
-        document.addEventListener('focusout', onBlur);
-        touch.addEventListener('change', sync);
-        sync();
-        return () => {
-          document.removeEventListener('focusin', sync);
-          document.removeEventListener('focusout', onBlur);
-          touch.removeEventListener('change', sync);
-        };
-      }, []);
+        if (!touch) { select(null); return; }
+        return watchTerminalFocus(bar, select);
+      }, [touch]);
 
       React.useLayoutEffect(() => {
         if (!input) return;
-        const viewport = window.visualViewport;
-        const node = bar.current;
-        // Only reserve keyboard space that the host layout has not already removed.
-        function fit() {
-          if (!input.isConnected || !input.getClientRects().length) { setInput(null); return; }
-          if (!viewport || viewport.scale !== 1) { node.style.marginBottom = ''; return; }
-          const bottom = node.getBoundingClientRect().bottom + (parseFloat(node.style.marginBottom) || 0);
-          const inset = Math.max(0, Math.round(bottom - viewport.offsetTop - viewport.height));
-          node.style.marginBottom = `${inset}px`;
-        }
-        const observer = new ResizeObserver(fit);
-        observer.observe(input.closest('[data-sidebar-terminal]') ?? input);
-        viewport?.addEventListener('resize', fit);
-        viewport?.addEventListener('scroll', fit);
-        fit();
-        return () => {
-          observer.disconnect();
-          viewport?.removeEventListener('resize', fit);
-          viewport?.removeEventListener('scroll', fit);
-        };
+        return watchViewport(input, bar.current, () => setInput(null));
       }, [input]);
 
       if (!input) return null;
       function press(item) {
-        if (bar.current.contains(document.activeElement)) input.focus({ preventScroll: true });
-        if (!item) { setCtrl(!ctrl); return; }
-        if (!send(input, item, ctrl)) setInput(null);
-        setCtrl(false);
+        const accepted = activateShortcut(input, bar.current, item, ctrl);
+        if (!accepted) setInput(null);
+        setCtrl(accepted && !item && !ctrl);
       }
       return h('div', { ref: bar, className: 'dmt-bar', role: 'group', 'aria-label': t('bar'),
         onMouseDown: e => e.preventDefault() },
@@ -237,9 +275,9 @@ window.__ModuleLoader__.load({
         })));
     }
     return {
-      inject: ['slots', 'locale', 'layout'],
+      inject: ['slots', 'locale', 'layout', 'uiResponsive'],
       apply(ctx) {
-        if (!matchMedia('(any-pointer: coarse)').matches) return;
+        if (typeof matchMedia !== 'function' || !matchMedia(touchQuery).matches) return;
         ctx.effect(() => ctx.locale.register(namespace, copy));
         const toggle = () => ctx.layout.toggleSidebar();
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
