@@ -6,12 +6,18 @@ window.__ModuleLoader__.load({
     const namespace = 'mobileAdaptation';
     const touchQuery = '(any-pointer: coarse)';
     const keys = [
-      ['ArrowLeft', 37, '←'], ['ArrowUp', 38, '↑'], ['ArrowDown', 40, '↓'], ['ArrowRight', 39, '→'],
+      ['ArrowLeft', 37], ['ArrowUp', 38], ['ArrowDown', 40], ['ArrowRight', 39],
       ['Tab', 9], ['Escape', 27, 'Esc'], ['Home', 36], ['End', 35], ['PageUp', 33, 'PgUp'],
       ['PageDown', 34, 'PgDn'], ['Delete', 46, 'Del'], ['Enter', 13],
     ];
     const letters = [...new Set('CLADZEURWABCDEFGHIJKLMNOPQRSTUVWXYZ')]
       .map(letter => [letter.toLowerCase(), letter.charCodeAt(0), letter]);
+    const directions = { ArrowLeft: 180, ArrowUp: -90, ArrowDown: 90, ArrowRight: 0 };
+    function Arrow({ direction }) {
+      return h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('path', { d: 'M1.5 8h13M9 2.5 14.5 8 9 13.5', transform: `rotate(${directions[direction]} 8 8)`,
+          stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round' }));
+    }
     const copy = {
       zh: { pin: '竖屏常驻', unpin: '取消常驻', bar: '终端快捷键，左右滑动查看更多', ctrl: '选择 Ctrl 组合键', cancel: '取消 Ctrl',
         ArrowLeft: '向左', ArrowUp: '向上', ArrowDown: '向下', ArrowRight: '向右' },
@@ -19,18 +25,28 @@ window.__ModuleLoader__.load({
         ArrowLeft: 'Left arrow', ArrowUp: 'Up arrow', ArrowDown: 'Down arrow', ArrowRight: 'Right arrow' },
     };
     const css = `
-      .dmt-bar { display:flex; gap:4px; background:var(--dsw-alias-bg-base); border-top:1px solid var(--dsw-alias-border-l3);
-        padding:4px max(4px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left));
+      .dmt-bar { display:flex; gap:4px; min-width:0; box-sizing:border-box; background:var(--dsw-alias-bg-base);
+        border-top:0.5px solid var(--dsw-alias-border-l3);
+        padding:4px max(6px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
         user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
-      .dmt-keys { display:flex; gap:4px; min-width:0; overflow-x:auto; scrollbar-width:thin; overscroll-behavior-x:contain; }
-      .dmt-keys[data-more] { mask-image:linear-gradient(to right, black calc(100% - 20px), transparent); }
-      .dmt-bar button { flex:none; min-width:44px; min-height:44px; padding:0 6px; border:1px solid var(--dsw-alias-border-l3);
-        border-radius:8px; color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-l2);
-        font:inherit; font-size:0.875rem; font-weight:500; touch-action:manipulation; cursor:pointer; }
-      .dmt-bar .dmt-arrow { font-size:1.25rem; }
-      .dmt-bar button:active { background:var(--dsw-alias-interactive-bg-hover); }
-      .dmt-bar button:focus-visible,.dmt-bar button[aria-pressed=true] { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:-2px; }
-      .dmt-bar button[aria-pressed=true] { font-weight:700; text-decoration:underline; }
+      .dmt-keys { display:flex; gap:4px; min-width:0; overflow-x:auto; scrollbar-width:thin;
+        overscroll-behavior-x:contain; scroll-padding-inline:16px; }
+      .dmt-keys[data-more]:not(:focus-within) {
+        mask-image:linear-gradient(to right, currentColor calc(100% - 16px), transparent);
+      }
+      .dmt-bar button { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; flex:none;
+        min-width:44px; min-height:44px; padding:0 10px; border:0.5px solid transparent; border-radius:var(--dsw-radius-md);
+        color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-layer-1);
+        box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l3);
+        font:inherit; font-size:14px; line-height:22px; touch-action:manipulation; cursor:pointer; }
+      @media (hover:hover) {
+        .dmt-bar button:not([aria-pressed=true]):hover { background:var(--dsw-alias-interactive-bg-hover); }
+        .dmt-bar button[aria-pressed=true]:hover { background:var(--dsw-alias-button-primary-hover); }
+      }
+      .dmt-bar button:not([aria-pressed=true]):active { background:var(--dsw-alias-interactive-bg-active); }
+      .dmt-bar button[aria-pressed=true] { background:var(--dsw-alias-button-primary-fill);
+        color:var(--dsw-alias-label-primary-foreground); box-shadow:none; }
+      .dmt-bar button:focus-visible { outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary)); outline-offset:-2px; }
     `;
 
     const pinKey = 'dsh.mobile.portraitSidebar';
@@ -47,12 +63,22 @@ window.__ModuleLoader__.load({
       [data-sidebar-scrollport] [data-sidebar-list-area] {
         overflow:visible !important; flex:none !important; padding-bottom:8px;
       }
-      .dma-pin { display:flex; align-items:center; justify-content:center; gap:6px; min-height:44px;
-        max-width:100%; padding:0 8px; border:0; border-radius:var(--dsw-radius-md); font:inherit;
-        background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; touch-action:manipulation; }
-      .dma-pin[aria-pressed=true], .dma-pin:active { background:var(--dsw-alias-interactive-bg-hover);
-        color:var(--dsw-alias-state-business-primary); }
-      .dma-pin:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:-2px; }
+      /* Use the sidebar's own row and paint insets, including in the pinned drawer. */
+      .dma-pin { display:flex; align-items:center; flex:1; box-sizing:border-box; gap:var(--dsh-sidebar-label-gap,6px);
+        min-height:44px; width:100%; min-width:0; padding:0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));
+        border:0; border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent; border-radius:var(--dsw-radius-md);
+        background:transparent; background-clip:padding-box; font:inherit; font-size:14px; line-height:22px;
+        color:var(--dsw-alias-label-primary); cursor:pointer; touch-action:manipulation; }
+      .dma-pin svg { flex:none; }
+      .dma-pin span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .dma-pin.dma-rail { flex:none; justify-content:center; width:36px; min-height:36px; padding:0; border:0; }
+      .dma-pin[aria-pressed=true] { background-color:var(--dsw-alias-button-ghost-active-fill); }
+      @media (hover:hover) {
+        .dma-pin:hover { background-color:var(--dsw-alias-interactive-bg-hover); }
+        .dma-pin[aria-pressed=true]:hover { background-color:var(--dsw-alias-button-ghost-active-hover); }
+      }
+      .dma-pin:active { background-color:var(--dsw-alias-interactive-bg-active); }
+      .dma-pin:focus-visible { outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary)); outline-offset:-2px; }
       [data-dma-pinned][data-sidebar-drawer][data-sidebar-collapsed] {
         --dma-width:clamp(124px,34vw,260px); --dsh-frame-leading-clearance:0px !important;
         grid-template-columns:var(--dma-width) minmax(0,1fr) 0px !important; transition:none !important;
@@ -60,7 +86,7 @@ window.__ModuleLoader__.load({
       [data-dma-pinned][data-sidebar-drawer] > [data-sidebar-mask] + div {
         position:relative !important; grid-area:1 / 1 !important; width:100% !important;
         visibility:visible !important; transform:none !important; transition:none !important;
-        z-index:auto !important; border-right:1px solid var(--dsw-alias-border-l3) !important;
+        z-index:auto !important; border-right:0.5px solid var(--dsw-alias-border-l3) !important;
       }
       [data-dma-pinned] [data-shortcut-modal=sidebar] {
         width:100% !important; --dsh-sidebar-inline-padding:4px; --dsh-sidebar-row-padding:4px;
@@ -69,7 +95,7 @@ window.__ModuleLoader__.load({
       [data-dma-pinned] > [data-shell-leading] { display:none !important; }
       @media (max-width:540px) {
         [data-dma-pinned] [data-sidebar-workspace-header] { flex-wrap:wrap; height:auto; min-height:36px; }
-        [data-dma-pinned] .dma-pin { font-size:12px; padding:0 4px; gap:4px; }
+        [data-dma-pinned] .dma-pin { font-size:12px; }
       }
     `;
 
@@ -151,11 +177,12 @@ window.__ModuleLoader__.load({
       }
       const label = t(pinned ? 'unpin' : 'pin');
       return h(React.Fragment, null, h('style', null, sidebarCss),
-        h('button', { ref:anchor, type:'button', className:'dma-pin', 'aria-pressed':pinned,
+        h('button', { ref:anchor, type:'button', className:wide?'dma-pin':'dma-pin dma-rail', 'aria-pressed':pinned,
           'aria-label':label, title:label, onClick:press },
-          h('svg', { width:16, height:16, viewBox:'0 0 24 24', fill:'none', stroke:'currentColor',
-            strokeWidth:2, strokeLinecap:'round', strokeLinejoin:'round', 'aria-hidden':true },
-            h('path', { d:'M6 3h12M8 3v7l-3 4v1h14v-1l-3-4V3M12 15v6' })), wide && label));
+          h('svg', { width:16, height:16, viewBox:'0 0 16 16', stroke:'currentColor',
+            strokeLinejoin:'round', 'aria-hidden':true },
+            h('path', { fill:pinned?'currentColor':'none', d:'M10 1.7 13.2 4 11 8.1l.5 3.5-.8 1.1L2.5 7l.8-1.1 3.5-.6Z' }),
+            h('path', { strokeWidth:1.3, d:'M6.6 9.8 3.6 14.2' })), wide && h('span', null, label)));
     }
 
     // The Client exposes no key-input service. Keep the sidebar xterm contract
@@ -188,7 +215,12 @@ window.__ModuleLoader__.load({
     }
 
     function activateShortcut(input, bar, item, ctrlKey) {
-      if (bar?.contains(document.activeElement) && isTerminalInput(input)) input.focus({ preventScroll: true });
+      if (bar?.contains(document.activeElement) && isTerminalInput(input)) {
+        // Keep keyboard focus on Ctrl. Returning to xterm here would queue a
+        // focus reset and dismiss the letters before one can be selected.
+        if (!item) return true;
+        input.focus({ preventScroll: true });
+      }
       if (document.activeElement !== input || !isTerminalInput(input)) return false;
       if (!item) return true; // Arm or cancel Ctrl without sending a key.
       // xterm translates keys for its current cursor mode and enforces disableStdin.
@@ -268,10 +300,10 @@ window.__ModuleLoader__.load({
           onClick: () => press(null) }, 'Ctrl'),
         h('div', { ref: strip, className: 'dmt-keys', key: String(ctrl) }, (ctrl ? letters : keys).map(item => {
           const [key, , label = key] = item;
-          const arrow = key.startsWith('Arrow');
-          return h('button', { key, type: 'button', className: arrow ? 'dmt-arrow' : undefined,
+          const arrow = Object.hasOwn(directions, key);
+          return h('button', { key, type: 'button',
             'aria-label': ctrl ? `Ctrl+${label}` : arrow ? t(key) : key,
-            onClick: () => press(item) }, label);
+            onClick: () => press(item) }, arrow ? h(Arrow, { direction:key }) : label);
         })));
     }
     return {

@@ -12,7 +12,7 @@ const source = read(pkg.exports['./client']);
 // no test exports in production, no React rendering or real terminal required.
 function load(globals = {}) {
   let client, adapter;
-  const capture = 'capture({keys, letters, sidebarMode, dockSidebar, watchTerminalFocus, activateShortcut, watchViewport});';
+  const capture = 'capture({keys, letters, directions, copy, sidebarMode, dockSidebar, watchTerminalFocus, activateShortcut, watchViewport});';
   runInNewContext(source.replace(/(?=return\s*\{\s*inject:)/, capture), {
     window: { __ModuleLoader__: { load(entry) { client = entry; } }, visualViewport: globals.viewport },
     capture(value) { adapter = value; }, queueMicrotask, ...globals,
@@ -74,6 +74,17 @@ test('arrow and editing keys use browser key codes', () => {
   });
 });
 
+test('each directional shortcut has a matching SVG rotation and translated accessible name', () => {
+  const { keys, directions, copy } = load();
+  const arrows = keys.map(([key]) => key).filter(key => key.startsWith('Arrow'));
+  assert.deepEqual({ ...directions }, { ArrowLeft: 180, ArrowUp: -90, ArrowDown: 90, ArrowRight: 0 });
+  for (const locale of ['zh', 'en']) {
+    const labels = arrows.map(key => copy[locale][key]);
+    assert.ok(labels.every(label => label?.trim()));
+    assert.equal(new Set(labels).size, 4);
+  }
+});
+
 test('Ctrl+C comes first and every letter is available exactly once', () => {
   const { letters } = load();
   assert.equal(letters[0][0], 'c');
@@ -102,6 +113,30 @@ test('shortcuts send paired synthetic events only to the original visible termin
   input.getClientRects = () => [];
   assert.equal(activateShortcut(input, null, keys[0], false), false);
   assert.equal(sent.length, 2);
+});
+
+test('arming Ctrl from the shortcut bar keeps keyboard focus until a letter is chosen', () => {
+  const input = terminalInput('[data-terminal-input]');
+  const ctrl = {}, letter = {};
+  const bar = { contains: target => target === ctrl || target === letter };
+  const document = { activeElement: ctrl };
+  const events = [];
+  input.focus = () => { document.activeElement = input; };
+  input.dispatchEvent = event => events.push([event.type, event.key, event.ctrlKey]);
+  const { activateShortcut, letters } = load({ document, KeyboardEvent: class {
+    constructor(type, init) { return { type, ...init }; }
+  } });
+  assert.ok(activateShortcut(input, bar, null, false));
+  assert.equal(document.activeElement, ctrl);
+  assert.deepEqual(events, []);
+  document.activeElement = letter;
+  assert.ok(activateShortcut(input, bar, letters[0], true));
+  assert.equal(document.activeElement, input);
+  assert.deepEqual(events, [['keydown', 'c', true], ['keyup', 'c', true]]);
+  document.activeElement = ctrl;
+  input.isConnected = false;
+  assert.equal(activateShortcut(input, bar, null, false), false);
+  assert.equal(document.activeElement, ctrl);
 });
 
 test('focus tracking recognizes the DSH input marker, ignores other editors and cancels deferred blur on unmount', async () => {
