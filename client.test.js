@@ -115,6 +115,22 @@ test('shortcuts send paired synthetic events only to the original visible termin
   assert.equal(sent.length, 2);
 });
 
+test('touch browsers that ignore KeyboardEventInit.keyCode still send arrows and Ctrl+C', () => {
+  const input = terminalInput();
+  const sent = [];
+  input.dispatchEvent = e => sent.push([e.type, e.keyCode, e.code, e.ctrlKey]);
+  const { activateShortcut, keys, letters } = load({ document: { activeElement: input }, KeyboardEvent: class {
+    constructor(type, { key, code, ctrlKey }) { Object.assign(this, { type, key, code, ctrlKey }); }
+    get keyCode() { return 0; }
+  } });
+  assert.ok(activateShortcut(input, null, keys[0], false));
+  assert.ok(activateShortcut(input, null, letters[0], true));
+  assert.deepEqual(sent, [
+    ['keydown', 37, 'ArrowLeft', false], ['keyup', 37, 'ArrowLeft', false],
+    ['keydown', 67, 'KeyC', true], ['keyup', 67, 'KeyC', true],
+  ]);
+});
+
 test('arming Ctrl from the shortcut bar keeps keyboard focus until a letter is chosen', () => {
   const input = terminalInput('[data-terminal-input]');
   const ctrl = {}, letter = {};
@@ -173,21 +189,38 @@ test('viewport resize and scroll subscriptions belong to one active input', () =
   for (const type of ['resize', 'scroll']) assert.equal(getEventListeners(viewport, type).length, 0);
 });
 
-test('only coarse pointers register the two independent DSH slot effects', () => {
+test('coarse pointers and touchscreen hybrids own both slots only while supported', () => {
   const slots = new Set();
-  const stops = [];
+  const navigator = { maxTouchPoints: 0 };
+  const media = Object.assign(new EventTarget(), { matches: false });
+  let dispose;
   const ctx = {
-    effect: run => stops.push(run()), locale: { register: () => () => {} },
+    effect(run) {
+      const result = run();
+      if (typeof result === 'function') return dispose = result;
+      const stops = [...result];
+      return () => stops.reverse().forEach(stop => stop());
+    },
+    locale: { register: () => () => {} },
     slots: {
-      inject(name, run) { stops.push(run()); },
-      register({ name }) { slots.add(name); return () => slots.delete(name); },
+      inject(name, run) { return run(); },
+      register({ name }) { assert.ok(!slots.has(name)); slots.add(name); return () => slots.delete(name); },
     },
   };
-  for (const matches of [false, true]) {
-    load({ matchMedia: () => ({ matches }) }).plugin.apply(ctx);
-    assert.deepEqual([...slots], matches ? ['sidebar.footer.action', 'shell.bottom'] : []);
+  load({ navigator, matchMedia: query => {
+    assert.equal(query, '(any-pointer: coarse)');
+    return media;
+  } }).plugin.apply(ctx);
+  assert.equal(slots.size, 0);
+  for (const [coarse, touches] of [[true, 0], [false, 4], [false, 0], [false, 4]]) {
+    media.matches = coarse;
+    navigator.maxTouchPoints = touches;
+    media.dispatchEvent(new Event('change'));
+    assert.deepEqual([...slots], coarse || touches ? ['sidebar.footer.action', 'shell.bottom'] : []);
   }
-  stops.reverse().forEach(stop => stop());
+  dispose();
+  assert.equal(getEventListeners(media, 'change').length, 0);
+  media.dispatchEvent(new Event('change'));
   assert.equal(slots.size, 0);
 });
 

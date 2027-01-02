@@ -4,7 +4,25 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
     const namespace = 'mobileAdaptation';
-    const touchQuery = '(any-pointer: coarse)';
+    // Some hybrid clients report a fine pointer even with a touchscreen.
+    // Release the single bottom slot on mouse-only clients, including after a change.
+    function watchTouch(media, mount) {
+      let unmount;
+      function sync() {
+        if (media.matches || globalThis.navigator?.maxTouchPoints > 0) {
+          unmount ??= mount();
+        } else {
+          unmount?.();
+          unmount = undefined;
+        }
+      }
+      sync();
+      media.addEventListener?.('change', sync);
+      return () => {
+        media.removeEventListener?.('change', sync);
+        return unmount?.();
+      };
+    }
     const keys = [
       ['ArrowLeft', 37], ['ArrowUp', 38], ['ArrowDown', 40], ['ArrowRight', 39],
       ['Tab', 9], ['Escape', 27, 'Esc'], ['Home', 36], ['End', 35], ['PageUp', 33, 'PgUp'],
@@ -214,6 +232,17 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function shortcutEvent(type, init) {
+      const event = new KeyboardEvent(type, init);
+      // Some engines ignore legacy fields in KeyboardEventInit. xterm uses
+      // keyCode to distinguish arrows and control letters, not just key/code.
+      if (event.keyCode !== init.keyCode) {
+        try { Object.defineProperty(event, 'keyCode', { value: init.keyCode }); }
+        catch { return null; }
+      }
+      return event;
+    }
+
     function activateShortcut(input, bar, item, ctrlKey) {
       if (bar?.contains(document.activeElement) && isTerminalInput(input)) {
         // Keep keyboard focus on Ctrl. Returning to xterm here would queue a
@@ -227,8 +256,11 @@ window.__ModuleLoader__.load({
       const [key, keyCode] = item;
       const init = { key, keyCode, which: keyCode, code: ctrlKey ? `Key${key.toUpperCase()}` : key,
         ctrlKey, bubbles: true, cancelable: true };
-      input.dispatchEvent(new KeyboardEvent('keydown', init));
-      input.dispatchEvent(new KeyboardEvent('keyup', init));
+      const down = shortcutEvent('keydown', init);
+      const up = shortcutEvent('keyup', init);
+      if (!down || !up) return false;
+      input.dispatchEvent(down);
+      input.dispatchEvent(up);
       return true;
     }
 
@@ -254,8 +286,7 @@ window.__ModuleLoader__.load({
       };
     }
 
-    function Bar({ t, useMediaQuery }) {
-      const touch = useMediaQuery(touchQuery);
+    function Bar({ t }) {
       const [input, setInput] = React.useState(null);
       const [ctrl, setCtrl] = React.useState(false);
       const bar = React.useRef(null);
@@ -278,9 +309,8 @@ window.__ModuleLoader__.load({
           setInput(next);
           setCtrl(false);
         }
-        if (!touch) { select(null); return; }
         return watchTerminalFocus(bar, select);
-      }, [touch]);
+      }, []);
 
       React.useLayoutEffect(() => {
         if (!input) return;
@@ -309,15 +339,18 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'layout', 'uiResponsive'],
       apply(ctx) {
-        if (typeof matchMedia !== 'function' || !matchMedia(touchQuery).matches) return;
-        ctx.effect(() => ctx.locale.register(namespace, copy));
+        if (typeof matchMedia !== 'function') return;
         const toggle = () => ctx.layout.toggleSidebar();
-        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-          name: 'sidebar.footer.action', id: 'mobile-portrait-pin', locale: namespace,
-        }, props => h(Pin, { ...props, toggle })));
-        ctx.slots.inject('shell.bottom', () => ctx.slots.register({
-          name: 'shell.bottom', locale: namespace,
-        }, Bar));
+        function* mount() {
+          yield ctx.locale.register(namespace, copy);
+          yield ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+            name: 'sidebar.footer.action', id: 'mobile-portrait-pin', locale: namespace,
+          }, props => h(Pin, { ...props, toggle })));
+          yield ctx.slots.inject('shell.bottom', () => ctx.slots.register({
+            name: 'shell.bottom', locale: namespace,
+          }, Bar));
+        }
+        ctx.effect(() => watchTouch(matchMedia('(any-pointer: coarse)'), () => ctx.effect(mount)));
       },
     };
   },
